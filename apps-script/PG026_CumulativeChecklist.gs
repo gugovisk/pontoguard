@@ -9,7 +9,7 @@
  * 1º ponto: 13:00
  * 2º ponto: 15:48
  * 3º ponto: 17:00
- * 4º ponto: 23:00
+ * 4º ponto: 23:00 até 11/12/2026 e 22:40 de 12/12/2026 a 11/12/2027
  *
  * Timestamps dos nomes dos comprovantes são a fonte de verdade
  * para os horários efetivamente registrados. O horário de referência
@@ -17,7 +17,29 @@
  */
 
 function pg026_configuracao_() {
+  // Configuração histórica padrão. A conferência diária escolhe a versão pela data.
   return { expectedTimes: ["13:00", "15:48", "17:00", "23:00"], breakDurationMinutes: 72 };
+}
+
+/**
+ * Retorna a configuração vigente para a data trabalhada.
+ * A escala temporária de saída às 22:40 vale por 12 meses:
+ * de 12/12/2026 (inclusive) a 11/12/2027 (inclusive).
+ * Datas anteriores e posteriores mantêm a referência histórica de 23:00.
+ */
+function pg026_configuracaoParaData_(data) {
+  validarData_(data);
+
+  var inicioVigencia = "2026-12-12";
+  var fimVigenciaExclusivo = "2027-12-12";
+  var horarioSaida = data >= inicioVigencia && data < fimVigenciaExclusivo
+    ? "22:40"
+    : "23:00";
+
+  return {
+    expectedTimes: ["13:00", "15:48", "17:00", horarioSaida],
+    breakDurationMinutes: 72
+  };
 }
 
 function pg026_minutosHorario_(horario) {
@@ -561,7 +583,6 @@ function executarConferenciaCumulativa_() {
     dataAlvo = Utilities.formatDate(ontem, TIME_ZONE, "yyyy-MM-dd");
   }
 
-  var config = pg026_configuracao_();
   var dataInicio = pg026_obterOuDefinirInicio_(dataAlvo);
   var resumos = pg026_obterComprovantesPorData_();
 
@@ -569,18 +590,21 @@ function executarConferenciaCumulativa_() {
   var diasProcessados = 0;
 
   while (data <= dataAlvo) {
+    // A referência é escolhida pela data do registro, não pela data da execução.
+    // Isso preserva 23:00 no histórico e aplica 22:40 somente durante a vigência.
+    var configDoDia = pg026_configuracaoParaData_(data);
     var registro = pg026_obterRegistroDia_(data);
 
     if (!registro) {
       var dayOff = verificarFolga_(data);
-      registro = pg026_criarRegistroDia_(data, dayOff, config);
+      registro = pg026_criarRegistroDia_(data, dayOff, configDoDia);
     }
 
     if (!registro.dayOff && !registro.complete) {
       registro = pg026_atualizarRegistroComDrive_(
         registro,
         resumos[data] || { timestamps: [], duplicates: 0 },
-        config
+        configDoDia
       );
     }
 
@@ -802,6 +826,31 @@ function doPost(e) {
 function executarTestesPG026() {
   var config = pg026_configuracao_();
   var testes = [
+    {
+      nome: "Configuração por data preserva 23:00 antes e depois da vigência temporária",
+      executar: function() {
+        pg026_exigirPG026_(
+          pg026_configuracaoParaData_("2026-12-11").expectedTimes[3] === "23:00",
+          "A data anterior à vigência deve manter 23:00."
+        );
+        pg026_exigirPG026_(
+          pg026_configuracaoParaData_("2026-12-12").expectedTimes[3] === "22:40",
+          "O primeiro dia da vigência deve usar 22:40."
+        );
+        pg026_exigirPG026_(
+          pg026_configuracaoParaData_("2027-12-11").expectedTimes[3] === "22:40",
+          "O último dia da vigência deve usar 22:40."
+        );
+        pg026_exigirPG026_(
+          pg026_configuracaoParaData_("2027-12-12").expectedTimes[3] === "23:00",
+          "Após os 12 meses, a referência deve retornar a 23:00."
+        );
+        pg026_exigirPG026_(
+          pg026_configuracaoParaData_("2027-06-01").breakDurationMinutes === 72,
+          "A duração do intervalo deve permanecer em 72 minutos."
+        );
+      }
+    },
     {
       nome: "Horários de referência são 13:00, 15:48, 17:00 e 23:00",
       executar: function() {
